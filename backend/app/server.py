@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI
 from .auth import require_token
 from .config import APP_CONFIG, AppConfig
 from .logging_setup import setup_logging
-from .routes import chat, health
+from .routes import chat, health, ws
 from .storage import JsonStore
 
 
@@ -56,9 +56,12 @@ def create_app(
     app.state.data_dir = data_dir
     app.state.settings = settings
     app.state.logger = logger
+    app.state.active_connections = set()
 
     auth_dependency = [Depends(require_token)]
     app.include_router(health.router, dependencies=auth_dependency)
     app.include_router(chat.router, dependencies=auth_dependency)
+    # The WebSocket route checks the token itself before accepting the handshake.
+    app.include_router(ws.router)
 
     return app

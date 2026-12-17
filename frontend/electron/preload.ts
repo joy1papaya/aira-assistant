@@ -16,7 +16,8 @@ const api = {
   getAppInfo: () => ipcRenderer.invoke(CHANNELS.appInfo),
   getBackendStatus: () => ipcRenderer.invoke(CHANNELS.getStatus),
   pingBackend: () => ipcRenderer.invoke(CHANNELS.ping),
-  sendMessage: (text: string) => ipcRenderer.invoke(CHANNELS.sendMessage, text),
+  sendMessage: (text: string, requestId: string) =>
+    ipcRenderer.invoke(CHANNELS.sendMessage, text, requestId),
   restartBackend: () => ipcRenderer.invoke(CHANNELS.restart),
   onBackendStatus: (callback: (status: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown): void => {

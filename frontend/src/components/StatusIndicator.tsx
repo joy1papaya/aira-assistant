@@ -14,6 +14,7 @@ interface PingState {
 const STATE_LABEL: Record<BackendStatus['state'], string> = {
   starting: 'Starting',
   connected: 'Connected',
+  reconnecting: 'Reconnecting',
   disconnected: 'Disconnected',
 };
 
@@ -60,6 +61,7 @@ export default function StatusIndicator({ status }: StatusIndicatorProps) {
   };
 
   const isConnected = status.state === 'connected';
+  const canRestart = status.state === 'disconnected' || status.state === 'reconnecting';
 
   return (
     <div className="status-panel">
@@ -80,7 +82,7 @@ export default function StatusIndicator({ status }: StatusIndicatorProps) {
         >
           {ping.kind === 'sending' ? 'Pinging...' : 'Ping backend'}
         </button>
-        {status.state === 'disconnected' && (
+        {canRestart && (
           <button
             type="button"
             className="btn btn--ghost"

@@ -246,6 +246,12 @@ input {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+.status-row--reconnecting .status-dot {
+  background: var(--danger);
+  box-shadow: 0 0 12px rgba(255, 93, 108, 0.75);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
 .status-row--disconnected .status-dot {
   background: var(--danger);
   box-shadow: 0 0 12px rgba(255, 93, 108, 0.75);
@@ -269,6 +275,10 @@ input {
 
 .status-row--starting .status-label {
   color: var(--warning);
+}
+
+.status-row--reconnecting .status-label {
+  color: var(--danger);
 }
 
 .status-row--disconnected .status-label {
@@ -455,6 +465,19 @@ input {
 
 .chat-message--error .chat-message__role {
   color: var(--danger);
+}
+
+.chat-message__stamp {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.chat-message__id {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
+  color: var(--text-faint);
 }
 
 .chat-message__time {

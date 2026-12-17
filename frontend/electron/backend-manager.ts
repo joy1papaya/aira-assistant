@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 
-export type BackendState = 'starting' | 'connected' | 'disconnected';
+import { BackendConnection, type ConnectionStatus } from './backend-connection';
+import { newRequestId } from './protocol';
+
+export type BackendState = 'starting' | 'connected' | 'reconnecting' | 'disconnected';
 
 export interface BackendStatus {
   state: BackendState;
@@ -12,16 +15,23 @@ export interface BackendStatus {
 
 export interface PingResult {
   ok: boolean;
+  requestId?: string;
   app?: string;
   version?: string;
   latencyMs?: number;
   error?: string;
+  errorCode?: string;
 }
 
 export interface SendResult {
   ok: boolean;
+  requestId: string;
+  ts: string;
   reply?: string;
+  app?: string;
+  time?: string;
   error?: string;
+  errorCode?: string;
 }
 
 export interface BackendManagerOptions {
@@ -32,9 +42,7 @@ export interface BackendManagerOptions {
 
 const HEALTH_STARTUP_TIMEOUT_MS = 15000;
 const HEALTH_POLL_MS = 250;
-const HEALTH_INTERVAL_MS = 5000;
-const HEALTH_FAILURES_BEFORE_RESTART = 2;
-const REQUEST_TIMEOUT_MS = 8000;
+const HTTP_TIMEOUT_MS = 4000;
 const RESTART_DELAY_MS = 1500;
 const MAX_RESTART_ATTEMPTS = 3;
 
@@ -60,8 +68,9 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Starts the Python backend as a child process, waits for /health,
- * watches it, restarts it on a crash, and stops it cleanly.
+ * Starts the Python backend as a child process and keeps one WebSocket connection open.
+ * The WebSocket is the source of truth for the Connected / Reconnecting / Disconnected status.
+ * HTTP /health is used only once per launch to wait until Python is ready.
  */
 export class BackendManager extends EventEmitter {
   private child: ChildProcess | null = null;
@@ -70,12 +79,12 @@ export class BackendManager extends EventEmitter {
   private status: BackendStatus = { state: 'disconnected', reason: 'Not started' };
   private stopping = false;
   private restartAttempts = 0;
-  private healthTimer: NodeJS.Timeout | null = null;
   private restartTimer: NodeJS.Timeout | null = null;
-  private failedHealthChecks = 0;
+  private readonly connection = new BackendConnection();
 
   constructor(private readonly options: BackendManagerOptions) {
     super();
+    this.connection.on('status', (status: ConnectionStatus) => this.onConnectionStatus(status));
   }
 
   getStatus(): BackendStatus {
@@ -90,8 +99,12 @@ export class BackendManager extends EventEmitter {
     await this.launch();
   }
 
+  /** Manual restart: stop the process, use a fresh port and token, start again. */
   async restart(): Promise<void> {
+    this.connection.disconnect('Restarting backend...');
     await this.terminateChild();
+    this.port = 0;
+    this.token = '';
     this.stopping = false;
     this.restartAttempts = 0;
     await this.launch();
@@ -99,78 +112,112 @@ export class BackendManager extends EventEmitter {
 
   async stop(): Promise<void> {
     this.stopping = true;
-    this.clearTimers();
+    this.clearRestartTimer();
+    this.connection.disconnect('Backend stopped');
     await this.terminateChild();
     this.setStatus({ state: 'disconnected', reason: 'Backend stopped' });
   }
 
   async ping(): Promise<PingResult> {
-    if (this.status.state !== 'connected' || !this.port) {
-      return { ok: false, error: 'Backend is not connected' };
+    if (!this.connection.isConnected) {
+      return { ok: false, error: 'Backend is not connected', errorCode: 'NOT_CONNECTED' };
     }
+    const requestId = newRequestId();
     const started = Date.now();
-    try {
-      const response = await this.request('GET', '/health');
-      if (!response.ok) {
-        return { ok: false, error: `Health check failed (status ${response.status})` };
-      }
-      const data = (response.data ?? {}) as { app?: string; version?: string };
+    const outcome = await this.connection.request('system.ping', {}, requestId);
+    if (!outcome.ok) {
       return {
-        ok: true,
-        app: data.app,
-        version: data.version,
-        latencyMs: Date.now() - started,
+        ok: false,
+        requestId,
+        error: outcome.error?.message ?? 'Ping failed',
+        errorCode: outcome.error?.code ?? 'UNKNOWN_ERROR',
       };
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) };
     }
+    const result = outcome.result ?? {};
+    return {
+      ok: true,
+      requestId,
+      app: typeof result.app === 'string' ? result.app : undefined,
+      version: typeof result.version === 'string' ? result.version : undefined,
+      latencyMs: Date.now() - started,
+    };
   }
 
-  async sendMessage(text: string): Promise<SendResult> {
-    if (this.status.state !== 'connected' || !this.port) {
-      return { ok: false, error: 'Backend is not connected' };
+  async sendMessage(text: string, requestId: string): Promise<SendResult> {
+    const outcome = await this.connection.request('chat.send', { message: text }, requestId);
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        requestId: outcome.id,
+        ts: outcome.ts,
+        error: outcome.error?.message ?? 'Request failed',
+        errorCode: outcome.error?.code ?? 'UNKNOWN_ERROR',
+      };
     }
-    try {
-      const response = await this.request('POST', '/api/chat/message', { message: text });
-      const data = (response.data ?? {}) as { reply?: string; detail?: string };
-      if (!response.ok) {
-        return { ok: false, error: data.detail ?? `Backend error (status ${response.status})` };
-      }
-      if (typeof data.reply !== 'string') {
-        return { ok: false, error: 'Backend returned an invalid reply' };
-      }
-      return { ok: true, reply: data.reply };
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) };
+    const result = outcome.result ?? {};
+    if (typeof result.reply !== 'string') {
+      return {
+        ok: false,
+        requestId: outcome.id,
+        ts: outcome.ts,
+        error: 'Backend returned an invalid reply',
+        errorCode: 'INVALID_RESPONSE',
+      };
+    }
+    return {
+      ok: true,
+      requestId: outcome.id,
+      ts: outcome.ts,
+      reply: result.reply,
+      app: typeof result.app === 'string' ? result.app : undefined,
+      time: typeof result.time === 'string' ? result.time : undefined,
+    };
+  }
+
+  private onConnectionStatus(status: ConnectionStatus): void {
+    if (this.stopping) return;
+    if (status.state === 'connected') {
+      this.restartAttempts = 0;
+      this.setStatus({ state: 'connected' });
+      return;
+    }
+    if (status.state === 'reconnecting') {
+      // While the Python process is being restarted, keep the process reason.
+      if (this.restartTimer) return;
+      this.setStatus({ state: 'reconnecting', reason: status.reason ?? 'Reconnecting to backend...' });
+      return;
+    }
+    if (status.state === 'disconnected') {
+      this.setStatus({ state: 'disconnected', reason: status.reason ?? 'Backend connection closed' });
     }
   }
 
   private setStatus(next: BackendStatus): void {
+    if (this.status.state === next.state && this.status.reason === next.reason) return;
     this.status = next;
     this.emit('status', this.getStatus());
   }
 
+  private async ensureTarget(): Promise<void> {
+    if (!this.port) this.port = await findFreePort();
+    if (!this.token) this.token = crypto.randomBytes(32).toString('hex');
+  }
+
   private async launch(): Promise<void> {
     this.clearRestartTimer();
+    const retrying = this.restartAttempts > 0;
     this.setStatus({
-      state: 'starting',
-      reason: this.restartAttempts > 0 ? 'Reconnecting to backend...' : 'Starting backend...',
+      state: retrying ? 'reconnecting' : 'starting',
+      reason: retrying ? 'Reconnecting to backend...' : 'Starting backend...',
     });
     try {
-      this.port = await findFreePort();
-      this.token = crypto.randomBytes(32).toString('hex');
+      await this.ensureTarget();
       await this.spawnAndWait();
+      if (this.stopping) return;
+      this.connection.connect(this.port, this.token);
     } catch (error) {
       if (this.stopping) return;
-      if (this.child) {
-        const child = this.child;
-        this.child = null;
-        try {
-          child.kill();
-        } catch {
-          // Child already gone.
-        }
-      }
+      this.killChildQuietly();
       this.scheduleRestart(errorMessage(error));
     }
   }
@@ -218,7 +265,6 @@ export class BackendManager extends EventEmitter {
       child.on('exit', (code, signal) => {
         const wasCurrent = this.child === child;
         if (wasCurrent) this.child = null;
-        this.stopHealthMonitor();
         if (!wasCurrent) return;
         const detail = code !== null ? `exit code ${code}` : `signal ${signal ?? 'unknown'}`;
         if (!settled) {
@@ -236,9 +282,6 @@ export class BackendManager extends EventEmitter {
         .then(() => {
           if (settled) return;
           settled = true;
-          this.restartAttempts = 0;
-          this.setStatus({ state: 'connected' });
-          this.startHealthMonitor();
           resolve();
         })
         .catch((error: unknown) => fail(error instanceof Error ? error : new Error(String(error))));
@@ -253,7 +296,7 @@ export class BackendManager extends EventEmitter {
         throw new Error('Backend stopped before it was ready');
       }
       try {
-        const response = await this.request('GET', '/health', undefined, 1500);
+        const response = await this.httpGet('/health', 1500);
         if (response.ok) return;
         lastProblem = `health check status ${response.status}`;
       } catch (error) {
@@ -269,46 +312,26 @@ export class BackendManager extends EventEmitter {
     this.clearRestartTimer();
     if (this.restartAttempts < MAX_RESTART_ATTEMPTS) {
       this.restartAttempts += 1;
-      this.setStatus({ state: 'disconnected', reason: `${reason}. Restarting...` });
+      this.setStatus({ state: 'reconnecting', reason: `${reason}. Restarting...` });
       this.restartTimer = setTimeout(() => {
         this.restartTimer = null;
         void this.launch();
       }, RESTART_DELAY_MS);
     } else {
+      this.connection.disconnect('Backend restart limit reached');
       this.setStatus({ state: 'disconnected', reason: `${reason}. Restart limit reached.` });
     }
   }
 
-  private startHealthMonitor(): void {
-    this.stopHealthMonitor();
-    this.failedHealthChecks = 0;
-    this.healthTimer = setInterval(() => {
-      void this.monitorHealth();
-    }, HEALTH_INTERVAL_MS);
-  }
-
-  private async monitorHealth(): Promise<void> {
-    if (this.stopping || !this.child) return;
-    try {
-      const response = await this.request('GET', '/health', undefined, 2500);
-      if (response.ok) {
-        this.failedHealthChecks = 0;
-        return;
-      }
-    } catch {
-      // Counted as a failed check below.
-    }
-    this.failedHealthChecks += 1;
-    if (this.failedHealthChecks < HEALTH_FAILURES_BEFORE_RESTART) return;
+  private killChildQuietly(): void {
     const child = this.child;
     this.child = null;
-    this.stopHealthMonitor();
+    if (!child) return;
     try {
-      child?.kill();
+      child.kill();
     } catch {
       // Child already gone.
     }
-    this.scheduleRestart('Backend is not responding');
   }
 
   private async terminateChild(): Promise<void> {
@@ -341,22 +364,17 @@ export class BackendManager extends EventEmitter {
     });
   }
 
-  private async request(
-    method: 'GET' | 'POST',
+  /** One small HTTP GET. Used only to wait for Python to be ready after a launch. */
+  private async httpGet(
     path: string,
-    body?: unknown,
-    timeoutMs = REQUEST_TIMEOUT_MS,
+    timeoutMs = HTTP_TIMEOUT_MS,
   ): Promise<{ ok: boolean; status: number; data: unknown }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
-        method,
-        headers: {
-          'X-Aira-Token': this.token,
-          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        method: 'GET',
+        headers: { 'X-Aira-Token': this.token },
         signal: controller.signal,
       });
       let data: unknown = null;
@@ -381,17 +399,5 @@ export class BackendManager extends EventEmitter {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
-  }
-
-  private stopHealthMonitor(): void {
-    if (this.healthTimer) {
-      clearInterval(this.healthTimer);
-      this.healthTimer = null;
-    }
-  }
-
-  private clearTimers(): void {
-    this.stopHealthMonitor();
-    this.clearRestartTimer();
   }
 }

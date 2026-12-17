@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { parseBackendStatus } from '../lib/validation';
 import type { BackendStatus } from '../types';
 
 const INITIAL_STATUS: BackendStatus = { state: 'starting', reason: 'Starting backend...' };
@@ -15,12 +16,16 @@ export function useBackendStatus(): BackendStatus {
     void bridge
       .getBackendStatus()
       .then((next) => {
-        if (active) setStatus(next);
+        const parsed = parseBackendStatus(next);
+        if (active && parsed) setStatus(parsed);
       })
       .catch(() => {
         // The status event listener below will update the state.
       });
-    const unsubscribe = bridge.onBackendStatus((next) => setStatus(next));
+    const unsubscribe = bridge.onBackendStatus((next) => {
+      const parsed = parseBackendStatus(next);
+      if (active && parsed) setStatus(parsed);
+    });
     return () => {
       active = false;
       unsubscribe();

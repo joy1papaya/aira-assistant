@@ -1,6 +1,7 @@
 import type { IpcMain } from 'electron';
 
 import type { BackendManager } from './backend-manager';
+import { MAX_MESSAGE_LENGTH, isValidRequestId, newRequestId, utcNowIso } from './protocol';
 
 export interface AppInfo {
   name: string;
@@ -14,8 +15,6 @@ interface IpcDeps {
   appInfo: AppInfo;
 }
 
-export const MAX_MESSAGE_LENGTH = 4000;
-
 export const IPC_CHANNELS = {
   appInfo: 'app:info',
   getStatus: 'backend:get-status',
@@ -24,6 +23,10 @@ export const IPC_CHANNELS = {
   sendMessage: 'chat:send',
   statusEvent: 'backend:status',
 } as const;
+
+function invalid(requestId: string, code: string, message: string) {
+  return { ok: false, requestId, ts: utcNowIso(), error: message, errorCode: code };
+}
 
 /** Register the fixed list of calls that the preload bridge exposes. */
 export function registerIpc({ ipcMain, manager, appInfo }: IpcDeps): void {
@@ -38,17 +41,21 @@ export function registerIpc({ ipcMain, manager, appInfo }: IpcDeps): void {
     return manager.getStatus();
   });
 
-  ipcMain.handle(IPC_CHANNELS.sendMessage, async (_event, rawText: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.sendMessage, async (_event, rawText: unknown, rawId: unknown) => {
+    if (!isValidRequestId(rawId)) {
+      return invalid(newRequestId(), 'INVALID_REQUEST_ID', 'Request id is missing or invalid');
+    }
+    const requestId = rawId;
     if (typeof rawText !== 'string') {
-      return { ok: false, error: 'Invalid message' };
+      return invalid(requestId, 'INVALID_MESSAGE', 'Invalid message');
     }
     const text = rawText.trim();
     if (!text) {
-      return { ok: false, error: 'Message is empty' };
+      return invalid(requestId, 'INVALID_MESSAGE', 'Message is empty');
     }
     if (text.length > MAX_MESSAGE_LENGTH) {
-      return { ok: false, error: `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)` };
+      return invalid(requestId, 'INVALID_MESSAGE', `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`);
     }
-    return manager.sendMessage(text);
+    return manager.sendMessage(text, requestId);
   });
 }
