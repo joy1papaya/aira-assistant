@@ -118,6 +118,9 @@ npm run typecheck
 npm run build
 ```
 
+If `npm start` reports that Electron is missing, run `node node_modules/electron/install.js`
+once to download the Electron binary, then run `npm start` again.
+
 ## 3. Start the whole app
 
 Electron starts Python by itself, waits for `/health`, and stops it on exit.
