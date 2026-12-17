@@ -190,3 +190,44 @@ test('WebSocket client: reconnects with backoff after backend restart and messag
     await removeDir(dataDir);
   }
 });
+
+test('WebSocket client: chat.clear empties the backend session list', async () => {
+  const port = await findFreePort();
+  const token = crypto.randomBytes(24).toString('hex');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aira-conn-'));
+  const backend = startBackend(port, token, dataDir);
+  const connection = new BackendConnection();
+  try {
+    await waitForHealth(port, token);
+    connection.connect(port, token);
+    await waitForStatus(connection, (s) => s.state === 'connected');
+
+    for (const text of ['keep one', 'keep two']) {
+      const id = crypto.randomUUID();
+      const outcome = await connection.request('chat.send', { message: text }, id);
+      assert.equal(outcome.ok, true);
+      assert.equal(outcome.id, id);
+    }
+
+    const clearId = crypto.randomUUID();
+    const cleared = await connection.request('chat.clear', {}, clearId);
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.id, clearId);
+    assert.equal(cleared.result.cleared, 4);
+
+    const secondClearId = crypto.randomUUID();
+    const clearedAgain = await connection.request('chat.clear', {}, secondClearId);
+    assert.equal(clearedAgain.ok, true);
+    assert.equal(clearedAgain.result.cleared, 0);
+
+    // Chat still works after a clear.
+    const id = crypto.randomUUID();
+    const outcome = await connection.request('chat.send', { message: 'after clear' }, id);
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.result.reply, 'Aira backend received: after clear');
+  } finally {
+    connection.disconnect();
+    await killBackend(backend.child);
+    await removeDir(dataDir);
+  }
+});

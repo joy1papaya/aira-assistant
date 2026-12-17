@@ -8,6 +8,7 @@ const CHANNELS = {
   ping: 'backend:ping',
   restart: 'backend:restart',
   sendMessage: 'chat:send',
+  clearChat: 'chat:clear',
   statusEvent: 'backend:status',
 } as const;
 
@@ -18,6 +19,7 @@ const api = {
   pingBackend: () => ipcRenderer.invoke(CHANNELS.ping),
   sendMessage: (text: string, requestId: string) =>
     ipcRenderer.invoke(CHANNELS.sendMessage, text, requestId),
+  clearChat: (requestId: string) => ipcRenderer.invoke(CHANNELS.clearChat, requestId),
   restartBackend: () => ipcRenderer.invoke(CHANNELS.restart),
   onBackendStatus: (callback: (status: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown): void => {

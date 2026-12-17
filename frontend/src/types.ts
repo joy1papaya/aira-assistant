@@ -32,12 +32,38 @@ export interface SendMessageResult {
   errorCode?: string;
 }
 
-export interface ChatMessage {
-  key: string;
-  role: 'user' | 'assistant' | 'error';
+export interface ClearChatResult {
+  ok: boolean;
+  requestId: string;
+  ts: string;
+  cleared?: number;
+  error?: string;
+  errorCode?: string;
+}
+
+export type TurnStatus = 'pending' | 'replied' | 'error';
+
+export interface ChatReply {
   text: string;
   requestId: string;
   time: string;
+}
+
+export interface ChatFailure {
+  message: string;
+  requestId: string;
+  time: string;
+}
+
+/** One user message with its assistant reply area (thinking, reply or error). */
+export interface ChatTurn {
+  key: string;
+  text: string;
+  userTime: string;
+  requestId: string;
+  status: TurnStatus;
+  reply?: ChatReply;
+  error?: ChatFailure;
 }
 
 export interface AiraBridge {
@@ -45,6 +71,7 @@ export interface AiraBridge {
   getBackendStatus(): Promise<BackendStatus>;
   pingBackend(): Promise<PingResult>;
   sendMessage(text: string, requestId: string): Promise<SendMessageResult>;
+  clearChat(requestId: string): Promise<ClearChatResult>;
   restartBackend(): Promise<BackendStatus>;
   onBackendStatus(callback: (status: BackendStatus) => void): () => void;
 }

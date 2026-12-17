@@ -34,7 +34,7 @@ def load_config(path: Path = CONFIG_FILE) -> AppConfig:
     name = str(raw.get("name", "Aira"))
     return AppConfig(
         name=name,
-        version=str(raw.get("version", "0.2.0")),
+        version=str(raw.get("version", "0.3.0")),
         data_folder=str(raw.get("dataFolder") or f"{name}-Python"),
     )
 

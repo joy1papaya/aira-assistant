@@ -32,6 +32,10 @@ def chat_request(text: object, msg_id: str | None = None) -> dict:
     return make_request("chat.send", {"message": text}, msg_id)
 
 
+def clear_request(msg_id: str | None = None) -> dict:
+    return make_request("chat.clear", {}, msg_id)
+
+
 def open_socket(client, headers=None):
     return client.websocket_connect("/ws", headers=headers or {"X-Aira-Token": TEST_TOKEN})
 
@@ -53,7 +57,7 @@ def test_ws_valid_token_accepted_and_hello_sent(client):
     assert hello["type"] == "event"
     assert hello["payload"]["name"] == "server.hello"
     assert hello["payload"]["data"]["app"] == "Aira"
-    assert hello["payload"]["data"]["version"] == "0.2.0"
+    assert hello["payload"]["data"]["version"] == "0.3.0"
     assert hello["payload"]["data"]["connectionId"]
 
 
@@ -326,6 +330,115 @@ def test_ws_backend_notices_client_gone(app, client):
     log_text = (app.state.data_dir / "logs" / "backend.log").read_text(encoding="utf-8")
     assert "WebSocket client connected (1 active)" in log_text
     assert "WebSocket client disconnected (0 active)" in log_text
+
+
+# --- Chat session and chat.clear -----------------------------------------
+
+
+def test_ws_chat_send_stores_messages_in_session(app, client):
+    with open_socket(client) as ws:
+        ws.receive_json()  # hello
+        first = chat_request("first message", "session-id-1")
+        ws.send_text(dumps(first))
+        ws.receive_json()
+        second = chat_request("second message", "session-id-2")
+        ws.send_text(dumps(second))
+        ws.receive_json()
+
+    messages = app.state.chat_session.messages
+    assert [entry["role"] for entry in messages] == ["user", "assistant", "user", "assistant"]
+    assert [entry["text"] for entry in messages] == [
+        "first message",
+        "Aira backend received: first message",
+        "second message",
+        "Aira backend received: second message",
+    ]
+    assert messages[0]["requestId"] == "session-id-1"
+    assert messages[3]["requestId"] == "session-id-2"
+    assert messages[0]["time"]
+
+
+def test_ws_chat_clear_empties_session_and_returns_count(app, client):
+    with open_socket(client) as ws:
+        ws.receive_json()
+        for index in range(2):
+            ws.send_text(dumps(chat_request(f"message {index}")))
+            ws.receive_json()
+        assert len(app.state.chat_session) == 4
+
+        request = clear_request("clear-id-1")
+        ws.send_text(dumps(request))
+        reply = ws.receive_json()
+        assert_valid_envelope(reply)
+        assert reply["type"] == "response"
+        assert reply["id"] == "clear-id-1"
+        assert reply["payload"]["method"] == "chat.clear"
+        result = reply["payload"]["result"]
+        assert result["cleared"] == 4
+        assert result["app"] == "Aira"
+        assert is_valid_timestamp(result["time"])
+        assert len(app.state.chat_session) == 0
+
+        # The connection stays usable after a clear.
+        after = chat_request("after clear")
+        ws.send_text(dumps(after))
+        reply = ws.receive_json()
+        assert reply["type"] == "response"
+        assert reply["id"] == after["id"]
+        assert reply["payload"]["result"]["reply"] == "Aira backend received: after clear"
+        assert len(app.state.chat_session) == 2
+
+
+def test_ws_chat_clear_when_empty_returns_zero(app, client):
+    with open_socket(client) as ws:
+        ws.receive_json()
+        request = clear_request()
+        ws.send_text(dumps(request))
+        reply = ws.receive_json()
+    assert reply["type"] == "response"
+    assert reply["id"] == request["id"]
+    assert reply["payload"]["result"]["cleared"] == 0
+    assert len(app.state.chat_session) == 0
+
+
+def test_ws_chat_clear_internal_error_returns_error_and_connection_survives(
+    app, client, monkeypatch
+):
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("session clear failed")
+
+    monkeypatch.setattr(app.state.chat_session, "clear", explode)
+    with open_socket(client) as ws:
+        ws.receive_json()
+        request = clear_request("clear-error-id")
+        ws.send_text(dumps(request))
+        error = ws.receive_json()
+        assert error["type"] == "error"
+        assert error["id"] == "clear-error-id"
+        assert error["payload"]["code"] == "INTERNAL_ERROR"
+        assert error["payload"]["message"] == "Internal backend error"
+
+        monkeypatch.undo()
+        second = clear_request()
+        ws.send_text(dumps(second))
+        reply = ws.receive_json()
+    assert reply["type"] == "response"
+    assert reply["id"] == second["id"]
+
+    log_text = (app.state.data_dir / "logs" / "backend.log").read_text(encoding="utf-8")
+    assert "Unhandled backend error" in log_text
+    assert TEST_TOKEN not in log_text
+
+
+def test_ws_chat_clear_ignores_extra_params_like_ping(app, client):
+    with open_socket(client) as ws:
+        ws.receive_json()
+        request = make_request("chat.clear", {"unexpected": "value"}, "clear-params-id")
+        ws.send_text(dumps(request))
+        reply = ws.receive_json()
+    assert reply["type"] == "response"
+    assert reply["id"] == "clear-params-id"
+    assert reply["payload"]["result"]["cleared"] == 0
 
 
 def test_ws_rejected_token_is_logged_without_token(app, client):

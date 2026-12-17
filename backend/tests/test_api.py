@@ -11,7 +11,7 @@ def test_health_ok(client, auth_headers):
     body = response.json()
     assert body["status"] == "ok"
     assert body["app"] == "Aira"
-    assert body["version"] == "0.2.0"
+    assert body["version"] == "0.3.0"
     assert body["time"]
 
 

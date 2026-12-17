@@ -21,6 +21,7 @@ export const IPC_CHANNELS = {
   ping: 'backend:ping',
   restart: 'backend:restart',
   sendMessage: 'chat:send',
+  clearChat: 'chat:clear',
   statusEvent: 'backend:status',
 } as const;
 
@@ -57,5 +58,18 @@ export function registerIpc({ ipcMain, manager, appInfo }: IpcDeps): void {
       return invalid(requestId, 'INVALID_MESSAGE', `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`);
     }
     return manager.sendMessage(text, requestId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.clearChat, async (_event, rawId: unknown) => {
+    if (!isValidRequestId(rawId)) {
+      return {
+        ok: false,
+        requestId: newRequestId(),
+        ts: utcNowIso(),
+        error: 'Request id is missing or invalid',
+        errorCode: 'INVALID_REQUEST_ID',
+      };
+    }
+    return manager.clearChat(rawId);
   });
 }

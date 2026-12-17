@@ -1,7 +1,7 @@
 {
   "name": "aira-frontend",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Aira desktop UI: Electron + React + Vite + TypeScript",
   "main": "dist-electron/main.js",
   "scripts": {

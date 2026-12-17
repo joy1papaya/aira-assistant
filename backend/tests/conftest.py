@@ -20,7 +20,7 @@ TEST_TOKEN = "test-token-123"
 
 @pytest.fixture
 def app(tmp_path):
-    config = AppConfig(name="Aira", version="0.2.0", data_folder="Aira-Python")
+    config = AppConfig(name="Aira", version="0.3.0", data_folder="Aira-Python")
     return create_app(TEST_TOKEN, tmp_path / "data", config)
 
 

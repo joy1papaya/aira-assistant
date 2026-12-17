@@ -10,7 +10,7 @@ export const PROTOCOL_VERSION = 1;
 export const MAX_MESSAGE_LENGTH = 4000;
 export const MAX_ENVELOPE_BYTES = 16 * 1024;
 
-export const REQUEST_METHODS = ['system.ping', 'chat.send'] as const;
+export const REQUEST_METHODS = ['system.ping', 'chat.send', 'chat.clear'] as const;
 export type RequestMethod = (typeof REQUEST_METHODS)[number];
 
 export interface Envelope {

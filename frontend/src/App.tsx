@@ -1,6 +1,6 @@
 import AvatarPlaceholder from './components/AvatarPlaceholder';
+import ChatPanel from './components/ChatPanel';
 import StatusIndicator from './components/StatusIndicator';
-import TestChatPanel from './components/TestChatPanel';
 import TitleBar from './components/TitleBar';
 import { useAppInfo } from './hooks/useAppInfo';
 import { useBackendStatus } from './hooks/useBackendStatus';
@@ -31,7 +31,7 @@ export default function App() {
           </div>
           <StatusIndicator status={status} />
         </section>
-        <TestChatPanel status={status} />
+        <ChatPanel name={info.name} status={status} />
       </main>
     </div>
   );

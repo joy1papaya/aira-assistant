@@ -34,6 +34,15 @@ export interface SendResult {
   errorCode?: string;
 }
 
+export interface ClearResult {
+  ok: boolean;
+  requestId: string;
+  ts: string;
+  cleared?: number;
+  error?: string;
+  errorCode?: string;
+}
+
 export interface BackendManagerOptions {
   backendDir: string;
   pythonPath: string;
@@ -172,6 +181,23 @@ export class BackendManager extends EventEmitter {
       app: typeof result.app === 'string' ? result.app : undefined,
       time: typeof result.time === 'string' ? result.time : undefined,
     };
+  }
+
+  /** Ask the backend to empty its own chat session list. */
+  async clearChat(requestId: string): Promise<ClearResult> {
+    const outcome = await this.connection.request('chat.clear', {}, requestId);
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        requestId: outcome.id,
+        ts: outcome.ts,
+        error: outcome.error?.message ?? 'Clear failed',
+        errorCode: outcome.error?.code ?? 'UNKNOWN_ERROR',
+      };
+    }
+    const result = outcome.result ?? {};
+    const cleared = typeof result.cleared === 'number' && result.cleared >= 0 ? result.cleared : 0;
+    return { ok: true, requestId: outcome.id, ts: outcome.ts, cleared };
   }
 
   private onConnectionStatus(status: ConnectionStatus): void {

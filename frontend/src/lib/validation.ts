@@ -1,4 +1,4 @@
-import type { BackendState, BackendStatus, SendMessageResult } from '../types';
+import type { BackendState, BackendStatus, ClearChatResult, SendMessageResult } from '../types';
 
 const STATES: BackendState[] = ['starting', 'connected', 'reconnecting', 'disconnected'];
 
@@ -34,6 +34,28 @@ export function parseSendResult(raw: unknown): SendMessageResult | null {
     reply: record.reply as string | undefined,
     app: record.app as string | undefined,
     time: record.time as string | undefined,
+    error: record.error as string | undefined,
+    errorCode: record.errorCode as string | undefined,
+  };
+}
+
+/** Check a clear-chat result that came from the preload bridge before the UI shows it. */
+export function parseClearResult(raw: unknown): ClearChatResult | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.ok !== 'boolean') return null;
+  if (typeof record.requestId !== 'string' || !record.requestId) return null;
+  if (typeof record.ts !== 'string' || !record.ts) return null;
+  if (record.cleared !== undefined && typeof record.cleared !== 'number') return null;
+  for (const key of ['error', 'errorCode'] as const) {
+    if (record[key] !== undefined && typeof record[key] !== 'string') return null;
+  }
+  if (!record.ok && typeof record.error !== 'string') return null;
+  return {
+    ok: record.ok,
+    requestId: record.requestId,
+    ts: record.ts,
+    cleared: record.cleared as number | undefined,
     error: record.error as string | undefined,
     errorCode: record.errorCode as string | undefined,
   };

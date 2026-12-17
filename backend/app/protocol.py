@@ -3,7 +3,7 @@
 Envelope: {"type": "request" | "response" | "error" | "event", "id": str,
            "ts": ISO 8601 UTC timestamp, "payload": {...}}
 
-- request  payload: {"method": "system.ping" | "chat.send", "params": {...}}
+- request  payload: {"method": "system.ping" | "chat.send" | "chat.clear", "params": {...}}
 - response payload: {"method": <same as request>, "result": {...}}
 - error    payload: {"code": str, "message": str}
 - event    payload: {"name": str, "data": {...}}
@@ -29,7 +29,8 @@ ENVELOPE_TYPES = (TYPE_REQUEST, TYPE_RESPONSE, TYPE_ERROR, TYPE_EVENT)
 
 METHOD_PING = "system.ping"
 METHOD_CHAT_SEND = "chat.send"
-REQUEST_METHODS = (METHOD_PING, METHOD_CHAT_SEND)
+METHOD_CHAT_CLEAR = "chat.clear"
+REQUEST_METHODS = (METHOD_PING, METHOD_CHAT_SEND, METHOD_CHAT_CLEAR)
 
 EVENT_HELLO = "server.hello"
 

@@ -14,6 +14,7 @@ from ..protocol import (
     ERR_INTERNAL_ERROR,
     ERR_INVALID_PAYLOAD,
     ERR_UNKNOWN_METHOD,
+    METHOD_CHAT_CLEAR,
     METHOD_CHAT_SEND,
     METHOD_PING,
     ProtocolError,
@@ -34,7 +35,7 @@ async def process_text(websocket: WebSocket, raw_text: str, state: Any) -> None:
         request_id = envelope["id"]
         method = envelope["payload"]["method"]
         params = envelope["payload"]["params"]
-        result = await dispatch(method, params, state)
+        result = await dispatch(method, params, state, request_id)
         await _safe_send(websocket, make_response(request_id, method, result))
     except ProtocolError as error:
         await _safe_send(
@@ -49,7 +50,12 @@ async def process_text(websocket: WebSocket, raw_text: str, state: Any) -> None:
         )
 
 
-async def dispatch(method: str, params: dict[str, Any], state: Any) -> dict[str, Any]:
+async def dispatch(
+    method: str,
+    params: dict[str, Any],
+    state: Any,
+    request_id: str | None = None,
+) -> dict[str, Any]:
     """Run one request method and return its result object."""
     config = state.config
 
@@ -67,9 +73,22 @@ async def dispatch(method: str, params: dict[str, Any], state: Any) -> dict[str,
         except ValueError as error:
             raise ProtocolError(ERR_INVALID_PAYLOAD, str(error)) from None
         reply = build_test_reply(config.name, text)
+        time = utc_now_iso()
+        session = state.chat_session
+        session.add("user", text, request_id, time)
+        session.add("assistant", reply, request_id, time)
         state.logger.info("Test chat message handled over WebSocket (%d chars)", len(text))
         return {
             "reply": reply,
+            "app": config.name,
+            "time": time,
+        }
+
+    if method == METHOD_CHAT_CLEAR:
+        cleared = state.chat_session.clear()
+        state.logger.info("Chat session cleared (%d messages removed)", cleared)
+        return {
+            "cleared": cleared,
             "app": config.name,
             "time": utc_now_iso(),
         }

@@ -1,23 +1,56 @@
-# Aira — Milestone 02: Reliable Communication Layer (v0.2.0)
+# Aira — Milestone 03: Modern Chat Interface (v0.3.0)
 
-A small, secure Electron + Python foundation. The Electron window talks to a local Python backend over one persistent WebSocket connection with structured JSON messages, validation, request ids, timestamps and automatic reconnection.
+A small, secure Electron + Python foundation with a modern dark chat screen.
+The Electron window talks to a local Python backend over one persistent WebSocket
+connection with structured JSON messages, validation, request ids, timestamps and
+automatic reconnection.
 
 **This milestone has no AI, no voice, no microphone, no camera and no Windows skills yet.**
-The test chat only sends text to the local backend and gets a real reply back
+Replies still come from the local backend test handler
 (`<name> backend received: <text>`).
 
 See [`docs/COMMUNICATION.md`](docs/COMMUNICATION.md) for the message envelope, message types, error codes, authentication and reconnect behavior.
+
+## What the chat screen does
+
+- **Header**: chat title (`Chat with <name>`, the name comes from `app.config.json`) and a **Clear** button.
+  Clear asks for a small inline confirm when there are messages, clears the screen,
+  and sends `chat.clear` to the backend to empty its session list.
+- **Message list**: your messages on the right, Aira replies on the left with the app name
+  as the label. Multi-line text and long words wrap. Text can be selected.
+  Each bubble shows its local time (HH:MM) and the short request id.
+- **Empty state**: "No messages yet" is shown when the conversation is empty.
+- **Thinking indicator**: while a reply waits, the assistant bubble area shows a small
+  three-dot animation (CSS only, light on CPU).
+- **Composer**: auto-growing text box (up to about 5 lines), placeholder, disabled while
+  the backend is not connected. Enter sends, Shift+Enter adds a new line. The Send button
+  also works with the mouse. Empty or whitespace-only text cannot be sent. Focus stays in
+  the box after send. The 4000 character limit stays; a counter appears near the limit
+  (amber from 3600 characters, red in the last 100).
+- **Duplicates**: the same text cannot be sent twice while its request is still waiting.
+- **Errors and Retry**: a failed request shows a short error line under the message
+  (for example `Connection lost while waiting for the reply.` or
+  `The backend did not answer in time.`) with a **Retry** button. Retry sends the same
+  text again with a new request id and replaces the error with the new reply.
+  A waiting message always ends with a reply or an error: on a connection drop it fails
+  at once, and a request times out after 8 seconds.
+- **Scrolling**: a new message scrolls to the newest entry. Replies scroll only while you
+  are at the bottom. If you scroll up, the view stays where it is and a small
+  **↓ Latest** button appears to jump back to the newest message.
+- **Layout**: one identity side plus the chat on wide windows, a compact single column on
+  narrow windows (down to about 480 px wide). The message box and Send button stay visible.
 
 ## Change the app name
 
 The name and version live in one file: `app.config.json` at the root of this folder.
 
 ```json
-{ "name": "Aira", "version": "0.2.0", "dataFolder": "Aira-Python" }
+{ "name": "Aira", "version": "0.3.0", "dataFolder": "Aira-Python" }
 ```
 
 Both the Python backend and Electron read this file. The renderer gets the name and
-version from Electron through the preload bridge.
+version from Electron through the preload bridge. The chat title and assistant label use
+this name; they are never hardcoded.
 
 ## Folder layout
 
@@ -47,11 +80,12 @@ friend/
         ws.py              GET /ws WebSocket endpoint + token check
       services/
         chat.py            Builds the test reply
+        session.py         In-memory chat session list (cleared by chat.clear)
         ws_handler.py      Validates, dispatches and catches errors per message
     tests/
       conftest.py
       test_api.py          Health, auth token, HTTP chat, safe logs
-      test_websocket.py    WS auth, 20 ordered messages, validation errors, handler errors
+      test_websocket.py    WS auth, ordered messages, validation errors, chat.clear, session list
       test_storage.py      Storage and data folder helpers
   frontend/                Electron + React + Vite + TypeScript
     package.json
@@ -64,7 +98,7 @@ friend/
       config.ts            Reads app.config.json
       protocol.ts          Envelope building and checks for backend messages
       backend-connection.ts Persistent WebSocket client, request ids, reconnect backoff
-      backend-manager.ts   Starts/stops Python, restart limit, status states
+      backend-manager.ts   Starts/stops Python, restart limit, status states, chat calls
       ipc.ts               Fixed list of IPC calls with input checks
       preload.ts           contextBridge API: window.aira
     src/                   Renderer (no Node access)
@@ -72,13 +106,26 @@ friend/
       App.tsx
       types.ts
       lib/
-        format.ts          Clock and short id labels
+        errors.ts          Short error lines for failed chat requests
+        format.ts          Clock (HH:MM) and short id labels
         validation.ts      Checks bridge results before the UI shows them
-      hooks/               useAppInfo, useBackendStatus, useTestChat
-      components/          TitleBar, AvatarPlaceholder, StatusIndicator, TestChatPanel
-      styles/global.css    Dark theme, responsive layout
+      hooks/
+        useAppInfo.ts      App name and version from Electron
+        useBackendStatus.ts Connection status from Electron
+        useChat.ts         Turns, sending, retry, clear
+        useChatScroll.ts   Sticky scroll and jump-to-latest
+      components/
+        TitleBar.tsx
+        AvatarPlaceholder.tsx
+        StatusIndicator.tsx
+        ChatPanel.tsx      Header + message list + composer
+        ChatHeader.tsx     Chat title, Clear button and inline confirm
+        MessageList.tsx    Scrollable list, empty state, jump-to-latest button
+        ChatTurnView.tsx   User bubble, thinking dots, reply bubble, error line
+        Composer.tsx       Auto-growing text box, Enter/Shift+Enter, counter
+      styles/global.css    Dark theme, responsive layout, CSS animations
     tests/
-      connection.test.cjs  Real backend: wrong token, reconnect after restart
+      connection.test.cjs  Real backend: wrong token, reconnect after restart, chat.clear
 ```
 
 ## Requirements
@@ -114,6 +161,9 @@ Start the backend by itself:
 - When Electron starts it, Electron passes the per-launch token in `AIRA_AUTH_TOKEN`.
 - When started alone without a token, the backend makes a random token for this
   session and saves it to `<data folder>/session_token.txt`. The token is never logged.
+- The backend keeps the current conversation in memory (user and assistant messages,
+  up to 400 entries). `chat.clear` empties that list and returns how many messages were
+  removed. The list starts empty again when the backend restarts.
 
 Test the HTTP side with curl (replace the token with the file content):
 
@@ -138,7 +188,8 @@ npm run test:connection
 ```
 
 `npm run test:connection` starts the real Python backend and checks the Electron WebSocket client:
-a wrong token is rejected, a backend restart is detected, and messages work again after reconnect.
+a wrong token is rejected, a backend restart is detected, messages work again after reconnect,
+and `chat.clear` empties the backend session list.
 
 If `npm start` reports that Electron is missing, run `node node_modules/electron/install.js`
 once to download the Electron binary, then run `npm start` again.
@@ -153,8 +204,8 @@ npm start
 ```
 
 The window shows the Aira dashboard. When the WebSocket is open the status shows
-**Connected**. Type `ping` in the test chat and press Send. The backend replies
-`Aira backend received: ping`. Each message shows its short request id and time.
+**Connected**. Type `ping` in the message box and press Enter (or click Send). The backend
+replies `Aira backend received: ping`. Each bubble shows its local time and short request id.
 
 How Electron finds Python: `AIRA_PYTHON` env var, then `backend/.venv/Scripts/python.exe`,
 then `python` on PATH. The data folder can be changed with `AIRA_DATA_DIR`.
@@ -169,13 +220,16 @@ Terminal 2: `npm run dev:electron`
 | State | Shown as | Meaning |
 | --- | --- | --- |
 | starting | Starting (amber) | Python is launching for the first time |
-| connected | Connected (green) | The WebSocket is open |
-| reconnecting | Reconnecting (red, pulsing, with reason) | The connection was lost or Python is restarting; retries use backoff |
-| disconnected | Disconnected (red + reason) | The backend stopped and the restart limit was reached, or auth failed |
+| connected | Connected (green) | The WebSocket is open and the message box is enabled |
+| reconnecting | Reconnecting (red, pulsing, with reason) | The connection was lost or Python is restarting; retries use backoff; the message box is disabled |
+| disconnected | Disconnected (red + reason) | The backend stopped and the restart limit was reached, or auth failed; the message box is disabled |
 
 If Python stops, Electron tries to restart it (3 attempts, 1.5 s apart) while the WebSocket
 retries with backoff (300 ms, doubling, max 4000 ms). The **Restart backend** button starts it
 again by hand and is shown in the `reconnecting` and `disconnected` states.
+
+When the connection drops while a chat request is waiting, that message shows an error line
+with **Retry** right away. It never keeps spinning.
 
 ## Security notes
 

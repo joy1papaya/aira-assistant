@@ -9,7 +9,7 @@ export interface AppConfig {
 
 const DEFAULT_CONFIG: AppConfig = {
   name: 'Aira',
-  version: '0.2.0',
+  version: '0.3.0',
   dataFolder: 'Aira-Python',
 };
 

@@ -12,6 +12,7 @@ from .auth import require_token
 from .config import APP_CONFIG, AppConfig
 from .logging_setup import setup_logging
 from .routes import chat, health, ws
+from .services.session import ChatSession
 from .storage import JsonStore
 
 
@@ -57,6 +58,7 @@ def create_app(
     app.state.settings = settings
     app.state.logger = logger
     app.state.active_connections = set()
+    app.state.chat_session = ChatSession()
 
     auth_dependency = [Depends(require_token)]
     app.include_router(health.router, dependencies=auth_dependency)

@@ -1,6 +1,6 @@
 # Aira communication layer
 
-This document describes how the Electron frontend and the Python backend talk to each other in version 0.2.0.
+This document describes how the Electron frontend and the Python backend talk to each other in version 0.3.0.
 
 ## Overview
 
@@ -44,7 +44,8 @@ Limits: one text frame can be at most **16 KiB (16384 bytes)**. A chat message c
 | Direction | `type` | `payload` | Meaning |
 | --- | --- | --- | --- |
 | Client to server | `request` | `{"method": "system.ping", "params": {}}` | Check that the backend answers. |
-| Client to server | `request` | `{"method": "chat.send", "params": {"message": "hello"}}` | Send test chat text. |
+| Client to server | `request` | `{"method": "chat.send", "params": {"message": "hello"}}` | Send test chat text. The backend stores the user message and the reply in its session list. |
+| Client to server | `request` | `{"method": "chat.clear", "params": {}}` | Empty the backend chat session list. Returns how many messages were removed. |
 | Server to client | `response` | `{"method": "<request method>", "result": {...}}` | Success answer for the request with the same `id`. |
 | Server to client | `error` | `{"code": "INVALID_PAYLOAD", "message": "..."}` | Request failed. Same `id` as the request when the id could be read. |
 | Server to client | `event` | `{"name": "server.hello", "data": {...}}` | Server notice sent right after the WebSocket opens. |
@@ -55,7 +56,7 @@ Limits: one text frame can be at most **16 KiB (16384 bytes)**. A chat message c
 
 ```json
 {"type":"request","id":"0b0e5b2e-6f1e-4a54-a1c7-8a1f7c0a9d11","ts":"2026-12-17T09:15:00.123Z","payload":{"method":"system.ping","params":{}}}
-{"type":"response","id":"0b0e5b2e-6f1e-4a54-a1c7-8a1f7c0a9d11","ts":"2026-12-17T09:15:00.125Z","payload":{"method":"system.ping","result":{"pong":true,"app":"Aira","version":"0.2.0","time":"2026-12-17T09:15:00.125Z"}}}
+{"type":"response","id":"0b0e5b2e-6f1e-4a54-a1c7-8a1f7c0a9d11","ts":"2026-12-17T09:15:00.125Z","payload":{"method":"system.ping","result":{"pong":true,"app":"Aira","version":"0.3.0","time":"2026-12-17T09:15:00.125Z"}}}
 ```
 
 `chat.send` request and response:
@@ -64,6 +65,15 @@ Limits: one text frame can be at most **16 KiB (16384 bytes)**. A chat message c
 {"type":"request","id":"8a1f7c0a-9d11-4a54-a1c7-6f1e4a540b0e","ts":"2026-12-17T09:15:01.000Z","payload":{"method":"chat.send","params":{"message":"ping"}}}
 {"type":"response","id":"8a1f7c0a-9d11-4a54-a1c7-6f1e4a540b0e","ts":"2026-12-17T09:15:01.003Z","payload":{"method":"chat.send","result":{"reply":"Aira backend received: ping","app":"Aira","time":"2026-12-17T09:15:01.003Z"}}}
 ```
+
+`chat.clear` request and response:
+
+```json
+{"type":"request","id":"1f2a3b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b","ts":"2026-12-17T09:20:00.000Z","payload":{"method":"chat.clear","params":{}}}
+{"type":"response","id":"1f2a3b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b","ts":"2026-12-17T09:20:00.002Z","payload":{"method":"chat.clear","result":{"cleared":4,"app":"Aira","time":"2026-12-17T09:20:00.002Z"}}}
+```
+
+`cleared` is the number of session entries removed. Each `chat.send` adds two entries (user and assistant), so two sent messages give `cleared: 4`. A clear on an empty session returns `cleared: 0`. The connection stays open and usable.
 
 Error for a request:
 
@@ -74,7 +84,7 @@ Error for a request:
 Hello event (sent once after connect):
 
 ```json
-{"type":"event","id":"c3f3e8e2-0d3c-4f0e-9e0b-1f2a3b4c5d6e","ts":"2026-12-17T09:14:59.900Z","payload":{"name":"server.hello","data":{"app":"Aira","version":"0.2.0","connectionId":"...","time":"2026-12-17T09:14:59.900Z"}}}
+{"type":"event","id":"c3f3e8e2-0d3c-4f0e-9e0b-1f2a3b4c5d6e","ts":"2026-12-17T09:14:59.900Z","payload":{"name":"server.hello","data":{"app":"Aira","version":"0.3.0","connectionId":"...","time":"2026-12-17T09:14:59.900Z"}}}
 ```
 
 ### Error codes
@@ -87,12 +97,12 @@ Backend error codes (in `payload.code`):
 | `INVALID_ENVELOPE` | Not an object, missing `type`/`id`/`ts`/`payload`, wrong field types, bad `id`, or `ts` is not ISO 8601 UTC. |
 | `UNKNOWN_TYPE` | `type` is not one of `request`, `response`, `error`, `event`. |
 | `UNSUPPORTED_TYPE` | A known type that the client may not send (the client only sends `request`). |
-| `UNKNOWN_METHOD` | `payload.method` is not `system.ping` or `chat.send`. |
+| `UNKNOWN_METHOD` | `payload.method` is not `system.ping`, `chat.send` or `chat.clear`. |
 | `INVALID_PAYLOAD` | Missing or wrong `method`/`params`, blank text, text that is not a string, or text longer than 4000 characters. |
 | `MESSAGE_TOO_LARGE` | The text frame is larger than 16 KiB. |
 | `INTERNAL_ERROR` | A handler raised an unexpected exception. It is logged without secrets and the connection stays open. |
 
-Electron main process error codes (shown in the test chat as `(CODE)`):
+Electron main process error codes (shown in the chat as a short error line under the message):
 
 | Code | When |
 | --- | --- |
@@ -105,6 +115,13 @@ Electron main process error codes (shown in the test chat as `(CODE)`):
 | `INVALID_RESPONSE` | The backend sent a structurally invalid message for this request. |
 
 If the text is not valid JSON, the backend cannot read a request id, so it sends an error with a new id. For every other failure the error uses the request id from the envelope.
+
+## Backend chat session list
+
+- The backend keeps the current conversation in memory (`services/session.py`, exposed as `app.state.chat_session`). Each `chat.send` appends the user message and the test reply with role, text, request id and time.
+- The list holds at most 400 entries; the oldest entries are dropped first.
+- `chat.clear` empties the list and returns the removed count. A backend restart starts with an empty list.
+- The list is not written to disk and no AI model reads it in this milestone. It is ready for a later milestone.
 
 ## Validation on both sides
 
@@ -125,7 +142,9 @@ If the text is not valid JSON, the backend cannot read a request id, so it sends
 - First retry after 300 ms, then 600 ms, 1200 ms, 2400 ms, and up to 4000 ms between tries. No tight loop.
 - Up to 15 connection attempts before the client stops and shows `Disconnected`.
 - A successful reconnect resets the backoff.
-- When the status returns to `Connected`, the test chat input works again. Messages sent after reconnect use new request ids.
+- When the status returns to `Connected`, the chat message box works again. Messages sent after reconnect use new request ids.
+- A chat request that is waiting when the connection drops fails at once with `CONNECTION_LOST`. The chat shows a short error line with a Retry button. Retry sends the same text with a new request id.
+- A request with no answer after 8 seconds fails with `TIMEOUT` (also shown with Retry), so a waiting message never spins forever.
 
 ## Status indicator
 
